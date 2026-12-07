@@ -11,6 +11,6 @@ import java.util.List;
 @Repository
 public interface CommentRepository extends CrudRepository<Comment, Long> {
 
-    @Query("SELECT c FROM Comment c WHERE c.postId = :id")
-    List<Comment> findAllByUserId(@Param("id") Long id);
+    @Query("SELECT c FROM Comment c WHERE c.postId = :id ORDER BY c.date ASC, c.id ASC")
+    List<Comment> findAllByPostId(@Param("id") Long id);
 }

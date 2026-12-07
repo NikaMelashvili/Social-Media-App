@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/rest/comments")
@@ -22,7 +23,15 @@ public class CommentController {
     }
 
     @RequestMapping(method = RequestMethod.POST, path = "/add")
-    public ResponseEntity<Void> addComment(@RequestBody AddCommentDTO addCommentDTO) {
+    public ResponseEntity<?> addComment(@RequestBody AddCommentDTO addCommentDTO) {
+        String content = addCommentDTO.getContent();
+        if (addCommentDTO.getPostId() == null || addCommentDTO.getAuthor() == null
+                || addCommentDTO.getAuthor().isBlank() || content == null || content.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("msg", "postId, author and content are required"));
+        }
+        if (content.trim().length() > 255) {
+            return ResponseEntity.badRequest().body(Map.of("msg", "Comment must be 255 characters or fewer"));
+        }
         return new ResponseEntity<>(commentService.addComment(addCommentDTO), HttpStatus.CREATED);
     }
 

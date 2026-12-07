@@ -7,7 +7,7 @@ from config import Config
 from db_init import init_db
 
 app = Flask(__name__)
-CORS(app, supports_credentials=True, origins=["http://localhost:5173"])
+CORS(app, supports_credentials=True, origins=["http://localhost:5173", "http://127.0.0.1:5173"])
 app.config.from_object(Config)
 
 db.init_app(app)
@@ -18,4 +18,4 @@ app.register_blueprint(routes)
 init_db(app)
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run()

@@ -1,94 +1,118 @@
+import logging
+from datetime import UTC
+
 import requests
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required, get_jwt_identity
-from models import db, Post
-import logging
+from flask_jwt_extended import jwt_required, get_jwt
 from sqlalchemy.exc import SQLAlchemyError
 
-logging.basicConfig(level=logging.DEBUG)
+from models import db, Post
+
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 routes = Blueprint('routes', __name__)
 
+COMMENT_SERVICE_URL = 'http://comment-service:8080/rest/comments/get'
+
+
+def current_username():
+    # The token's `sub` is the user id; the display name lives in a custom claim.
+    return get_jwt().get('username')
+
+
+def iso_utc(dt):
+    # Timestamps are stored naive (in UTC); mark them as UTC so clients don't
+    # interpret them as local time.
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.isoformat()
+
+
+def fetch_comments(post_id):
+    try:
+        res = requests.get(f'{COMMENT_SERVICE_URL}/{post_id}', timeout=3)
+        return res.json() if res.status_code == 200 else []
+    except Exception as e:
+        logger.warning(f"Could not load comments for post {post_id}: {e}")
+        return []
+
+
+def serialize(post, comments=None):
+    return {
+        'id': post.id,
+        'content': post.content,
+        'description': post.description or '',
+        'image_url': post.image_url or '',
+        'username': post.username,
+        'created_at': iso_utc(post.created_at),
+        'comments': comments if comments is not None else [],
+    }
+
+
 @routes.route('/posts', methods=['POST'])
 @jwt_required()
 def create_post():
+    username = current_username()
+    if not username:
+        return jsonify(msg="Token is missing the username claim"), 401
+
+    data = request.get_json(silent=True) or {}
+    content = (data.get('content') or '').strip()
+    if not content:
+        return jsonify(msg="Content is required"), 400
+
     try:
-        claims = get_jwt_identity()
-        username = claims['username'] if isinstance(claims, dict) else claims
-        logger.debug(f"Username from JWT: {username}")
-
-        data = request.json
-        if not data or 'content' not in data:
-            logger.error("Missing required 'content' field in request data")
-            return jsonify(msg="Content is required"), 400
-
         post = Post(
-            content=data['content'],
-            description=data.get('description', ''),
-            image_url=data.get('image_url', ''),
-            username=username
+            content=content,
+            description=(data.get('description') or '').strip(),
+            image_url=data.get('image_url') or '',
+            username=username,
         )
-
         db.session.add(post)
         db.session.commit()
-        logger.info(f"Post created successfully by user {username} with ID {post.id}")
-
-        saved_post = Post.query.filter_by(id=post.id).first()
-        if saved_post:
-            logger.debug(f"Verified: Post with ID {post.id} exists in database")
-            return jsonify(msg=f"Post created by user {username}", post_id=post.id), 201
-        else:
-            logger.error("Post was committed but not found in database")
-            return jsonify(msg="Failed to verify post in database"), 500
-
+        logger.info(f"Post {post.id} created by {username}")
+        return jsonify(serialize(post)), 201
     except SQLAlchemyError as e:
         db.session.rollback()
-        logger.error(f"Database error: {str(e)}")
-        return jsonify(msg=f"Database error: {str(e)}"), 500
-    except Exception as e:
-        db.session.rollback()
-        logger.error(f"Unexpected error: {str(e)}")
-        return jsonify(msg=f"Unexpected error: {str(e)}"), 500
+        logger.error(f"Database error: {e}")
+        return jsonify(msg="Could not save post"), 500
+
 
 @routes.route('/posts', methods=['GET'])
 @jwt_required()
 def get_posts():
-    posts = Post.query.all()
-    combined_data = []
+    posts = Post.query.order_by(Post.created_at.desc(), Post.id.desc()).all()
+    return jsonify([serialize(p, fetch_comments(p.id)) for p in posts])
 
-    for post in posts:
-        try:
-            res = requests.get(f'http://comment-service:8080/rest/comments/get/{post.id}')
-            comments = res.json() if res.status_code == 200 else []
-        except Exception as e:
-            comments = []
 
-        combined_data.append({
-            'id': post.id,
-            'content': post.content,
-            'description': post.description,
-            'image_url': post.image_url,
-            'username': post.username,
-            'created_at': post.created_at.isoformat(),
-            'comments': comments
-        })
-
-    return jsonify(combined_data)
-
-@routes.route('/posts/<int:id>', methods=['PUT'])
+@routes.route('/posts/<int:post_id>', methods=['PUT'])
 @jwt_required()
 def update_post(post_id):
-    post = Post.query.get_or_404(post_id)
-    data = request.json
-    post.content = data.get('content', post.content)
-    db.session.commit()
-    return jsonify(msg="Post updated")
+    post = db.get_or_404(Post, post_id)
+    if post.username != current_username():
+        return jsonify(msg="You can only edit your own posts"), 403
 
-@routes.route('/posts/<int:id>', methods=['DELETE'])
+    data = request.get_json(silent=True) or {}
+    if 'content' in data:
+        content = (data.get('content') or '').strip()
+        if not content:
+            return jsonify(msg="Content cannot be empty"), 400
+        post.content = content
+    if 'description' in data:
+        post.description = (data.get('description') or '').strip()
+    db.session.commit()
+    return jsonify(serialize(post))
+
+
+@routes.route('/posts/<int:post_id>', methods=['DELETE'])
 @jwt_required()
 def delete_post(post_id):
-    post = Post.query.get_or_404(post_id)
+    post = db.get_or_404(Post, post_id)
+    if post.username != current_username():
+        return jsonify(msg="You can only delete your own posts"), 403
     db.session.delete(post)
     db.session.commit()
     return jsonify(msg="Post deleted")

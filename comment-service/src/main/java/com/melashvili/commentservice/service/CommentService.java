@@ -21,20 +21,18 @@ public class CommentService {
 
     public List<Comment> getAllById(Long id) {
         List<Comment> allComments;
-        allComments = commentRepository.findAllByUserId(id);
+        allComments = commentRepository.findAllByPostId(id);
         return allComments;
     }
 
-    public Void addComment(AddCommentDTO addCommentDTO) {
+    public Comment addComment(AddCommentDTO addCommentDTO) {
         Comment comment = new Comment();
 
-        comment.setContent(addCommentDTO.getContent());
+        comment.setContent(addCommentDTO.getContent().trim());
         comment.setPostId(addCommentDTO.getPostId());
         comment.setAuthor(addCommentDTO.getAuthor());
         comment.setDate(new Date());
 
-        commentRepository.save(comment);
-
-        return null;
+        return commentRepository.save(comment);
     }
 }
